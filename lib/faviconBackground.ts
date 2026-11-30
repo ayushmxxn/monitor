@@ -1,7 +1,9 @@
+import { getBundledSiteFavicon } from '@/lib/favicon';
 import type { ResolvedFaviconResult } from '@/lib/messaging';
 import { serializeByKey } from '@/lib/monitors/concurrency';
 import { hasOriginPermission } from '@/lib/permissions';
-import { faviconsItem, type CachedFaviconEntry } from '@/lib/storage/items';
+import { faviconsItem, settingsItem, type CachedFaviconEntry } from '@/lib/storage/items';
+import type { Theme } from '@/lib/storage/schema';
 import { encodeArrayBufferToBase64 } from '@/lib/ui/font';
 
 const FAVICON_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -344,11 +346,20 @@ async function writeCachedFavicon(origin: string, dataUrl: string): Promise<void
   });
 }
 
+async function readActiveTheme(): Promise<Theme> {
+  try {
+    const settings = await settingsItem.getValue();
+    return settings?.theme === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
 /**
- * Background-side favicon resolution. Uses Chrome's local `_favicon/`
- * cache when it holds a real site icon, otherwise checks the local
- * extension cache or fetches the website's own icon directly (when
- * origin permission is granted) and caches it locally.
+ * Background-side favicon resolution. Uses bundled local icons when
+ * defined for a site, otherwise Chrome's local `_favicon/` cache when
+ * it holds a real site icon, or the local extension cache / direct
+ * same-origin fetch (when origin permission is granted).
  */
 export async function resolveSiteFaviconInBackground(
   pageUrl: string,
@@ -357,6 +368,14 @@ export async function resolveSiteFaviconInBackground(
   const parsed = normalizeHttpPageUrl(pageUrl);
   if (!parsed) {
     return { kind: 'none', src: null };
+  }
+
+  if (getBundledSiteFavicon(parsed.href)) {
+    const theme = await readActiveTheme();
+    const bundled = getBundledSiteFavicon(parsed.href, theme);
+    if (bundled) {
+      return { kind: 'data', src: bundled };
+    }
   }
 
   const key = parsed.origin;

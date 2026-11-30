@@ -1,17 +1,78 @@
 import { useEffect, useState } from 'react';
 import { Globe } from 'lucide-react';
 import {
+  getBundledSiteFavicon,
   getCachedSiteFavicon,
   isSafeFaviconDataUrl,
   resolveSiteFavicon,
 } from '@/lib/favicon';
 import type { ResolvedFaviconResult } from '@/lib/messaging';
+import type { Theme } from '@/lib/storage/schema';
 import { cn } from '@/lib/utils';
 
 interface FaviconProps {
   url: string;
   size?: number;
   className?: string;
+  theme?: Theme;
+}
+
+let cachedTheme: Theme = 'light';
+
+function hasExtensionStorage(): boolean {
+  try {
+    const g = globalThis as { chrome?: typeof chrome; browser?: typeof browser };
+    return Boolean(g.chrome?.storage?.local || g.browser?.storage?.local);
+  } catch {
+    return false;
+  }
+}
+
+function useFaviconTheme(enabled: boolean, explicitTheme?: Theme): Theme {
+  const [storedTheme, setStoredTheme] = useState<Theme>(cachedTheme);
+
+  useEffect(() => {
+    if (explicitTheme || !enabled || !hasExtensionStorage()) return;
+
+    let cancelled = false;
+    let unwatch: (() => void) | undefined;
+
+    void import('@/lib/storage/items')
+      .then(({ settingsItem }) => {
+        if (cancelled) return;
+        void settingsItem
+          .getValue()
+          .then((settings) => {
+            if (cancelled) return;
+            const next: Theme = settings?.theme === 'dark' ? 'dark' : 'light';
+            cachedTheme = next;
+            setStoredTheme(next);
+          })
+          .catch(() => {});
+
+        try {
+          unwatch = settingsItem.watch((settings) => {
+            const next: Theme = settings?.theme === 'dark' ? 'dark' : 'light';
+            cachedTheme = next;
+            if (!cancelled) setStoredTheme(next);
+          });
+        } catch {
+          // Ignore unavailable or invalidated storage watch
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      try {
+        unwatch?.();
+      } catch {
+        // Ignore invalidated context on unmount
+      }
+    };
+  }, [enabled, explicitTheme]);
+
+  return explicitTheme ?? storedTheme;
 }
 
 function isHttpUrl(url: string): boolean {
@@ -31,23 +92,26 @@ function isHttpUrl(url: string): boolean {
  * `chrome-extension://` load warnings, using a generic globe glyph
  * only as a last resort.
  */
-export function Favicon({ url, size = 14, className }: FaviconProps) {
+export function Favicon({ url, size = 14, className, theme }: FaviconProps) {
   const validHttp = isHttpUrl(url);
-  const cached = validHttp ? getCachedSiteFavicon(url) : null;
+  const isBundled = validHttp && getBundledSiteFavicon(url) !== null;
+  const effectiveTheme = useFaviconTheme(isBundled, theme);
+  const bundledSrc = validHttp ? getBundledSiteFavicon(url, effectiveTheme) : null;
+  const cached = validHttp && !bundledSrc ? getCachedSiteFavicon(url, effectiveTheme) : null;
   const [resolved, setResolved] = useState<(ResolvedFaviconResult & { forUrl: string }) | null>(() =>
     cached ? { forUrl: url, ...cached } : null,
   );
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!validHttp) return;
-    const hit = getCachedSiteFavicon(url);
+    if (!validHttp || bundledSrc) return;
+    const hit = getCachedSiteFavicon(url, effectiveTheme);
     if (hit) {
       setResolved({ forUrl: url, ...hit });
       return;
     }
     let cancelled = false;
-    void resolveSiteFavicon(url, Math.max(32, size * 2)).then((result) => {
+    void resolveSiteFavicon(url, Math.max(32, size * 2), effectiveTheme).then((result) => {
       if (!cancelled && result) {
         setResolved({ forUrl: url, ...result });
       }
@@ -55,17 +119,18 @@ export function Favicon({ url, size = 14, className }: FaviconProps) {
     return () => {
       cancelled = true;
     };
-  }, [url, size, validHttp]);
+  }, [url, size, validHttp, bundledSrc, effectiveTheme]);
 
-  const active = resolved?.forUrl === url ? resolved : cached;
-  const src =
+  const active = bundledSrc ? null : resolved?.forUrl === url ? resolved : cached;
+  const resolvedSrc =
     validHttp &&
     active &&
     active.kind === 'data' &&
-    isSafeFaviconDataUrl(active.src) &&
-    failedSrc !== active.src
+    isSafeFaviconDataUrl(active.src)
       ? active.src
       : null;
+  const candidateSrc = bundledSrc ?? resolvedSrc;
+  const src = candidateSrc && failedSrc !== candidateSrc ? candidateSrc : null;
 
   if (!src) {
     return (

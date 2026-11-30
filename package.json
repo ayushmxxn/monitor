@@ -1,9 +1,9 @@
 {
   "name": "monitor-ext",
-  "description": "Local-first Chrome extension for tracking numbers on websites",
+  "description": "Track any number on the web. Free, private, and open source.",
   "license": "MIT",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",

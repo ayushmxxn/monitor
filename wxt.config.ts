@@ -1,9 +1,9 @@
-import { defineConfig } from 'wxt';
+import { defineConfig } from "wxt";
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
-  modules: ['@wxt-dev/module-react'],
-  srcDir: '.',
+  modules: ["@wxt-dev/module-react"],
+  srcDir: ".",
   hooks: {
     // WXT 0.21 tightened the generated .wxt/tsconfig.json defaults
     // (notably noUncheckedIndexedAccess and verbatimModuleSyntax).
@@ -11,10 +11,10 @@ export default defineConfig({
     // behavior unchanged across the wxt upgrade rather than requiring
     // a pass over existing code to satisfy the new strictness -
     // see https://wxt.dev/guide/resources/upgrading.html#wxttsconfigjson-compiler-option-changes
-    'prepare:tsconfig': (_, { tsconfig }) => {
+    "prepare:tsconfig": (_, { tsconfig }) => {
       const co = tsconfig.compilerOptions as Record<string, unknown>;
       delete co.lib;
-      co.module = 'ESNext';
+      co.module = "ESNext";
       delete co.moduleDetection;
       delete co.allowImportingTsExtensions;
       delete co.verbatimModuleSyntax;
@@ -25,7 +25,7 @@ export default defineConfig({
       delete co.noUncheckedIndexedAccess;
       delete co.noImplicitOverride;
     },
-    'server:created': (_, server) => {
+    "server:created": (_, server) => {
       const origReloadContentScript = server.reloadContentScript.bind(server);
       const origReloadExtension = server.reloadExtension.bind(server);
       const origReloadPage = server.reloadPage.bind(server);
@@ -36,14 +36,14 @@ export default defineConfig({
       let lastReloadTime = 0;
 
       // Track genuine source file modification events from the watcher
-      server.watcher.on('all', () => {
+      server.watcher.on("all", () => {
         sourceChangeTimestamp = Date.now();
       });
 
       // Intercept background-initialized registration on WebSocket
       const origWsOn = server.ws.on.bind(server.ws);
       server.ws.on = ((event: string, cb: (...args: unknown[]) => void) => {
-        if (event === 'wxt:background-initialized') {
+        if (event === "wxt:background-initialized") {
           return origWsOn(event, (...args: unknown[]) => {
             isBackgroundInitializing = true;
             try {
@@ -86,8 +86,8 @@ export default defineConfig({
         // Never reload the extension when triggered by background connection/initialization
         if (isBackgroundInitializing) return;
 
-        const stack = new Error().stack ?? '';
-        if (stack.includes('background-initialized')) return;
+        const stack = new Error().stack ?? "";
+        if (stack.includes("background-initialized")) return;
 
         // Only reload if this was preceded by a genuine source file change
         const hasRecentSourceChange = Date.now() - sourceChangeTimestamp < 5000;
@@ -98,33 +98,31 @@ export default defineConfig({
     },
   },
   manifest: {
-    name: 'Monitor',
-    description:
-      'Track numbers on any website. Local-first, private, no account required.',
-    version: '0.1.0',
+    name: "Monitor",
+    description: "Track any number on the web. Free, private, and open source.",
     // No popup, side panel, or other declarative UI entrypoint - the
     // extension's UI is a panel injected into the page itself (see
     // entrypoints/panel.content.tsx), so `action` has to be declared
     // explicitly here to get a toolbar icon whose click we can handle
     // ourselves in entrypoints/background.ts.
     action: {
-      default_title: 'Monitor',
+      default_title: "Monitor",
     },
     permissions: [
-      'storage',
-      'activeTab',
-      'scripting',
-      'alarms',
-      'notifications',
-      'offscreen',
-      'favicon',
+      "storage",
+      "activeTab",
+      "scripting",
+      "alarms",
+      "notifications",
+      "offscreen",
+      "favicon",
     ],
     // No host permission is granted upfront. `activeTab` lets the element
     // picker run in the current tab when the user clicks "New monitor"
     // (a user gesture). Persistent per-site access for background
     // checks is requested separately, one origin at a time, only when a
     // monitor is actually saved for that site - see lib/permissions.
-    optional_host_permissions: ['*://*/*'],
+    optional_host_permissions: ["*://*/*"],
     // The panel (entrypoints/panel.content.tsx) is a content script
     // injected into the host page - image `src`s it renders resolve
     // as page-context requests, not extension ones, so any bundled
@@ -137,8 +135,8 @@ export default defineConfig({
     // `chrome-extension://` font URLs from a host page frame.
     web_accessible_resources: [
       {
-        resources: ['icon/*.png', '_favicon/*'],
-        matches: ['<all_urls>'],
+        resources: ["icon/*.png", "_favicon/*"],
+        matches: ["<all_urls>"],
       },
     ],
   },

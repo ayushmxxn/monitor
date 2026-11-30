@@ -3,6 +3,8 @@ import { JSDOM } from 'jsdom';
 import type { ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import {
+  getBundledSiteFavicon,
+  getCachedSiteFavicon,
   resetFaviconCacheForTesting,
   resolveSiteFavicon,
 } from '../lib/favicon';
@@ -12,7 +14,8 @@ import {
   resetBackgroundFaviconCacheForTesting,
   resolveSiteFaviconInBackground,
 } from '../lib/faviconBackground';
-import { faviconsItem } from '../lib/storage/items';
+import { faviconsItem, settingsItem } from '../lib/storage/items';
+import { DEFAULT_SETTINGS } from '../lib/storage/schema';
 
 function section(title: string) {
   console.log(`\n=== ${title} ===`);
@@ -49,6 +52,7 @@ setupDom();
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Favicon } = await import('../components/layout/Favicon');
+const { MonitorCard } = await import('../components/monitors/MonitorCard');
 
 async function render(el: ReactElement): Promise<{ container: HTMLDivElement; root: Root }> {
   const container = document.createElement('div');
@@ -294,6 +298,219 @@ section('4. Favicon component uses background resolution, shares origin cache, a
   assert(container.querySelector('img') === null, 'invalid URL does not render an img');
   assert(!!container.querySelector('svg'), 'invalid URL renders the generic globe icon');
   await unmount(container, root);
+}
+
+function decodeSvgDataUrl(src: string | null | undefined): string {
+  if (!src || !src.startsWith('data:image/svg+xml;base64,')) return '';
+  return atob(src.slice('data:image/svg+xml;base64,'.length));
+}
+
+section('5. Bundled GitHub favicon handles light/dark themes and bypasses stale white caches');
+{
+  resetFaviconCacheForTesting();
+  resetBackgroundFaviconCacheForTesting();
+  await settingsItem.setValue({ ...DEFAULT_SETTINGS, theme: 'light' });
+  await faviconsItem.setValue({
+    'https://github.com': {
+      dataUrl: 'data:image/png;base64,STALE_WHITE_GITHUB_ICON',
+      cachedAt: Date.now(),
+    },
+    'https://gist.github.com': {
+      dataUrl: 'data:image/png;base64,STALE_WHITE_GIST_ICON',
+      cachedAt: Date.now(),
+    },
+  });
+
+  const g = globalThis as any;
+  const realFetch = globalThis.fetch;
+  let networkOrChromeFetches = 0;
+  let githubPagesFetches = 0;
+  (globalThis as any).fetch = async (input: unknown) => {
+    const url = String(input);
+    if (url.includes('github.com')) {
+      networkOrChromeFetches += 1;
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => PNG_1X1.buffer.slice(0),
+      };
+    }
+    if (url.includes('/_favicon/')) {
+      return {
+        ok: true,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => PLACEHOLDER_BYTES.buffer.slice(0),
+      };
+    }
+    if (url === 'https://user.github.io/favicon.ico') {
+      githubPagesFetches += 1;
+      return {
+        ok: true,
+        url,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => PNG_1X1.buffer.slice(0),
+      };
+    }
+    return { ok: false, status: 404, headers: new Headers() };
+  };
+
+  let ipcCalls = 0;
+  g.chrome.runtime.sendMessage = (_msg: any, cb: (res: any) => void) => {
+    ipcCalls += 1;
+    queueMicrotask(() => cb({ res: { kind: 'none', src: null } }));
+  };
+
+  const hadPermissions = 'permissions' in g.chrome;
+  const origPermissions = g.chrome.permissions;
+  g.chrome.permissions = { contains: async () => true };
+
+  const localListeners = new Set<(changes: Record<string, unknown>) => void>();
+  const origOnChangedBridge = (changes: Record<string, unknown>, areaName: string) => {
+    if (areaName !== 'local') return;
+    for (const listener of localListeners) {
+      listener(changes);
+    }
+  };
+  const hadLocalOnChanged = 'onChanged' in g.chrome.storage.local;
+  const origLocalOnChanged = g.chrome.storage.local.onChanged;
+  g.chrome.storage.onChanged.addListener(origOnChangedBridge);
+  g.chrome.storage.local.onChanged = {
+    addListener: (cb: (changes: Record<string, unknown>) => void) => localListeners.add(cb),
+    removeListener: (cb: (changes: Record<string, unknown>) => void) => localListeners.delete(cb),
+  };
+
+  try {
+    const lightBundled = getBundledSiteFavicon('https://github.com/octocat/Hello-World', 'light');
+    const darkBundled = getBundledSiteFavicon('https://github.com/octocat/Hello-World', 'dark');
+    assert(
+      decodeSvgDataUrl(lightBundled).includes('fill="#24292F"'),
+      'light-background GitHub bundled icon uses official dark ink',
+    );
+    assert(
+      decodeSvgDataUrl(darkBundled).includes('fill="#FFFFFF"'),
+      'dark-background GitHub bundled icon uses white variant',
+    );
+    assert(
+      getBundledSiteFavicon('https://gist.github.com/octocat/123', 'light') === lightBundled,
+      'matches github.com subdomains such as gist.github.com',
+    );
+    assert(
+      getBundledSiteFavicon('https://user.github.io/docs', 'light') === null,
+      'does not override GitHub Pages (*.github.io) site favicons',
+    );
+    assert(
+      getBundledSiteFavicon('https://notgithub.com/repo', 'light') === null,
+      'does not match unrelated domains ending in github.com',
+    );
+
+    const bgLight = await resolveSiteFaviconInBackground('https://github.com/octocat/Hello-World', 32);
+    assert(
+      bgLight.kind === 'data' && bgLight.src === lightBundled,
+      'background resolution ignores stale cached white GitHub icon in light theme',
+    );
+    assert(
+      networkOrChromeFetches === 0,
+      'background resolution makes zero external or Chrome _favicon requests for GitHub',
+    );
+
+    await settingsItem.setValue({ ...DEFAULT_SETTINGS, theme: 'dark' });
+    const bgDark = await resolveSiteFaviconInBackground('https://github.com/octocat/Hello-World', 32);
+    assert(
+      bgDark.kind === 'data' && bgDark.src === darkBundled,
+      'background resolution returns white GitHub icon variant in dark theme',
+    );
+
+    await settingsItem.setValue({ ...DEFAULT_SETTINGS, theme: 'light' });
+    const clientCached = getCachedSiteFavicon('https://github.com/octocat/Hello-World', 'light');
+    const clientResolved = await resolveSiteFavicon('https://github.com/octocat/Hello-World', 32, 'light');
+    assert(
+      clientCached?.kind === 'data' && clientCached.src === lightBundled && clientResolved?.src === lightBundled,
+      'client resolver returns bundled dark GitHub icon synchronously',
+    );
+    assert(ipcCalls === 0, 'client resolver makes zero background IPC calls for GitHub');
+
+    const pagesBg = await resolveSiteFaviconInBackground('https://user.github.io/docs', 32);
+    assert(
+      pagesBg.kind === 'data' && pagesBg.src !== lightBundled && githubPagesFetches === 1,
+      'GitHub Pages (*.github.io) continues resolving its own site favicon normally',
+    );
+
+    const monitorCardProps = {
+      monitor: {
+        id: 'gh-1',
+        name: 'commits',
+        url: 'https://github.com/ayushmxxn/monitor',
+        fingerprint: {} as any,
+        extractMode: 'text' as const,
+        attributeName: null,
+        intervalMinutes: 30,
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+        lastCheckedAt: Date.now() - 10_000,
+        lastValue: '20',
+        lastSemanticValue: null,
+        lastStatus: 'unchanged' as const,
+        lastError: null,
+        lastDiagnosticCode: 'OK' as const,
+        checkStrategy: null,
+        consecutiveFailures: 0,
+        lastConfidence: null,
+        consecutiveRelocations: 0,
+        totalSuccessfulChecks: 1,
+        lastFingerprintUpdateAt: null,
+        stats: null,
+      },
+      onDelete: async () => true,
+      onOpen: () => {},
+    };
+
+    const { container, root } = await render(<MonitorCard {...monitorCardProps} />);
+    await act(async () => {
+      await sleep(20);
+    });
+    const lightImg = container.querySelector('img');
+    assert(
+      lightImg?.getAttribute('src') === lightBundled,
+      'MonitorCard renders dark GitHub icon on light cards even when stale white icon was cached',
+    );
+    assert(
+      !lightImg?.style.filter && !lightImg?.className.includes('invert') && !lightImg?.className.includes('brightness'),
+      'GitHub favicon does not use brightness or inversion CSS filters',
+    );
+    assert(ipcCalls === 0, 'MonitorCard GitHub favicon requires zero background IPC');
+
+    await act(async () => {
+      await settingsItem.setValue({ ...DEFAULT_SETTINGS, theme: 'dark' });
+      await sleep(20);
+    });
+    const darkImg = container.querySelector('img');
+    assert(
+      darkImg?.getAttribute('src') === darkBundled,
+      'MonitorCard switches GitHub icon to white variant when theme changes to dark',
+    );
+
+    await act(async () => {
+      await settingsItem.setValue({ ...DEFAULT_SETTINGS, theme: 'light' });
+      await sleep(20);
+    });
+    assert(
+      container.querySelector('img')?.getAttribute('src') === lightBundled,
+      'MonitorCard switches GitHub icon back to dark variant when theme returns to light',
+    );
+
+    await unmount(container, root);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete g.chrome.runtime.sendMessage;
+    if (hadPermissions) g.chrome.permissions = origPermissions;
+    else delete g.chrome.permissions;
+    g.chrome.storage.onChanged.removeListener(origOnChangedBridge);
+    if (hadLocalOnChanged) g.chrome.storage.local.onChanged = origLocalOnChanged;
+    else delete g.chrome.storage.local.onChanged;
+    await faviconsItem.setValue({});
+    await settingsItem.setValue(DEFAULT_SETTINGS);
+  }
 }
 
 console.log('\nAll favicon privacy and fallback tests passed.');
