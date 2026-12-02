@@ -18,13 +18,7 @@ export const CREATOR_TWITTER_URL = 'https://x.com/ayushmxxn';
 /** Creator Discord server, linked from the settings footer social row. */
 export const CREATOR_DISCORD_URL = 'https://discord.com/invite/kzk6uWey3g';
 
-/**
- * This extension's own Chrome Web Store listing, linked from Settings
- * for the user to leave a rating. Built from the running extension's
- * own id rather than hardcoded so it always points at wherever this
- * exact build is actually listed (and stays correct across dev/prod
- * ids) instead of drifting from a copy-pasted constant.
- */
+/** Chrome Web Store reviews page, linked from Settings for leaving a rating. */
 export function getWebStoreUrl(): string {
-  return `https://chromewebstore.google.com/detail/${browser.runtime.id}`;
+  return 'https://chromewebstore.google.com/detail/monitor/jjdnkoklmjooifkkafkkpafkagamejjf/reviews';
 }
