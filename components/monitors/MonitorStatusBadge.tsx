@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  CheckCircle2,
   Circle,
   FileQuestion,
   Loader2,
@@ -16,7 +15,7 @@ import type { MonitorStatus } from '@/lib/monitors/types';
 
 const STATUS_CONFIG: Record<
   Exclude<MonitorStatus, 'error'>,
-  { label: string; icon: React.ReactNode; className: string }
+  { label: string; icon?: React.ReactNode; className: string }
 > = {
   idle: {
     label: 'Not checked yet',
@@ -30,7 +29,6 @@ const STATUS_CONFIG: Record<
   },
   unchanged: {
     label: 'Unchanged',
-    icon: <CheckCircle2 className="h-2.5 w-2.5" />,
     className: 'text-muted-foreground',
   },
   changed: {
@@ -84,7 +82,10 @@ export function MonitorStatusBadge({
   const config = STATUS_CONFIG[status];
   const label = status === 'checking' && stageText ? stageText : config.label;
   return (
-    <Badge variant="outline" className={cn('gap-1', config.className)}>
+    <Badge
+      variant="outline"
+      className={cn(config.icon && 'gap-1', config.className)}
+    >
       {config.icon}
       {label}
     </Badge>
